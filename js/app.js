@@ -138,17 +138,20 @@ function offerUpdate() {
 
 function applyUpdate() {
   if (!swRegistration) return;
+
+  // скрываем баннер немедленно — что бы ни случилось дальше
+  els.updateBanner.hidden = true;
+  updateDismissed = true;
+
   const waiting = swRegistration.waiting;
   const installing = swRegistration.installing;
   const target = waiting || installing;
 
   if (!target) {
-    // нечего применять — возможно, SW ещё не скачался. Форсим проверку.
     swRegistration.update().catch(() => {});
     return;
   }
 
-  // если SW ещё installing — дождёмся installed и пошлём SKIP_WAITING
   if (target.state === 'installing') {
     target.addEventListener('statechange', () => {
       if (target.state === 'installed') {
@@ -158,7 +161,6 @@ function applyUpdate() {
     return;
   }
 
-  // waiting — шлём сразу
   target.postMessage({ type: 'SKIP_WAITING' });
 }
 
