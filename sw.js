@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.0.3'; // ← менять при каждом релизе
+const CACHE_VERSION = 'v1.0.4'; // ← менять при каждом релизе
 const CACHE_NAME = `meditation-${CACHE_VERSION}`;
 
 const PRECACHE = [
@@ -20,6 +20,34 @@ const PRECACHE = [
   './icons/favicon.png',
 ];
 
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.all(
+        PRECACHE.map((url) =>
+          cache.add(url).catch((e) => console.warn('precache miss', url, e))
+        )
+      );
+    })
+  );
+  // не вызываем skipWaiting автоматически
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -28,18 +56,17 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // навигация → network-first, кэш только как фолбэк
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).then((res) => {
-        // не кэшируем навигацию поверх — иначе рассинхрон HTML и ассетов
-        return res;
-      }).catch(() =>
+      fetch(req).catch(() =>
         caches.match('./index.html').then((r) => r || caches.match('./'))
       )
     );
     return;
   }
 
+  // статика → cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
