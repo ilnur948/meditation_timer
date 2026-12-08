@@ -2,10 +2,10 @@ import { t } from './i18n.js';
 import { MeditationTimer } from './timer.js';
 import { getSettings, setSetting } from './storage.js';
 import {
-  showScreen, renderPresets, fmtClock, onClearHistory,
+  showScreen, renderPresets, fmtClock, onClearHistory, PRESETS,
 } from './ui.js';
 
-const VERSION = 'v1.0.3'; // ← синхронизировать с CACHE_VERSION в sw.js
+const VERSION = 'v3'; // ← синхронизировать с CACHE_VERSION в sw.js
 
 let settings = null;
 let selectedMinutes = 10;
@@ -116,10 +116,8 @@ function bindSettings() {
 
 /* ---------- Обновления SW ---------- */
 
-/* ---------- Обновления SW ---------- */
-
 let swRegistration = null;
-let updateDismissed = false;   // пользователь скрыл баннер — не показываем снова
+let updateDismissed = false;
 let reloading = false;
 
 function isSessionActive() {
@@ -139,9 +137,27 @@ function offerUpdate() {
 function applyUpdate() {
   if (!swRegistration) return;
 
-  // скрываем баннер немедленно — что бы ни случилось дальше
+  // скрываем баннер немедленно, чтобы не висел
   els.updateBanner.hidden = true;
   updateDismissed = true;
+
+  // страховка: если controllerchange не придёт — перезагрузимся сами
+  const fallback = setTimeout(() => {
+    if (!reloading) {
+      reloading = true;
+      window.location.reload();
+    }
+  }, 3000);
+
+  const doReload = () => {
+    clearTimeout(fallback);
+    if (!reloading) {
+      reloading = true;
+      window.location.reload();
+    }
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', doReload, { once: true });
 
   const waiting = swRegistration.waiting;
   const installing = swRegistration.installing;
@@ -167,7 +183,7 @@ function applyUpdate() {
 function setupServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
-  // ← подписываемся ДО register(), чтобы не пропустить controllerchange
+  // подписываемся ДО register(), чтобы не пропустить controllerchange
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloading) return;
     reloading = true;
@@ -177,9 +193,13 @@ function setupServiceWorker() {
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     swRegistration = reg;
 
-    if (reg.waiting) offerUpdate();
+    // показываем баннер ТОЛЬКО если есть ожидающий SW,
+    // отличный от текущего контроллера
+    if (reg.waiting && reg.waiting !== navigator.serviceWorker.controller) {
+      offerUpdate();
+    }
 
-    const onUpdateFound = () => {
+    reg.addEventListener('updatefound', () => {
       const newSW = reg.installing;
       if (!newSW) return;
       newSW.addEventListener('statechange', () => {
@@ -187,8 +207,7 @@ function setupServiceWorker() {
           offerUpdate();
         }
       });
-    };
-    reg.addEventListener('updatefound', onUpdateFound);
+    });
 
     setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
     document.addEventListener('visibilitychange', () => {
@@ -209,7 +228,7 @@ function setupServiceWorker() {
       if (!swRegistration.waiting && !swRegistration.installing) {
         alert(t.upToDate);
       } else {
-        updateDismissed = false;  // ручная проверка — сбрасываем «скрыто»
+        updateDismissed = false;
         offerUpdate();
       }
     } catch {
@@ -218,6 +237,27 @@ function setupServiceWorker() {
   });
 }
 
+/* ---------- Отключение зума ---------- */
+
+function disableZoomGestures() {
+  // iOS Safari: блокируем pinch-zoom через gesture-события
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
+    document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  });
+
+  // Android/desktop: блокируем ctrl+wheel zoom
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  }, { passive: false });
+
+  // Двойной тап — на всякий случай, помимо touch-action
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd <= 300) e.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+}
 
 /* ---------- Инициализация ---------- */
 
@@ -238,8 +278,7 @@ async function init() {
     els.customMin.value = '';
   });
 
-  // восстановить подсветку пресета
-  if (!PRESETS_INCLUDES(selectedMinutes)) {
+  if (!PRESETS.includes(selectedMinutes)) {
     els.customMin.value = selectedMinutes;
   }
 
@@ -262,46 +301,21 @@ async function init() {
 
   document.getElementById('clear-history-btn').addEventListener('click', onClearHistory);
 
-  // beforeunload при активной сессии
   window.addEventListener('beforeunload', (e) => {
-    if (timer.state === 'running' || timer.state === 'paused') {
+    if (isSessionActive()) {
       e.preventDefault();
       e.returnValue = '';
     }
   });
 
-  // iOS-заметка
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches
     || window.navigator.standalone;
   if (isIOS && !isStandalone) els.iosNote.hidden = false;
 
+  disableZoomGestures();
   setupServiceWorker();
   showScreen('timer');
-}
-
-function PRESETS_INCLUDES(n) {
-  return [3, 5, 10, 15, 20, 30].includes(n);
-}
-
-function disableZoomGestures() {
-  // iOS Safari: блокируем pinch-zoom через gesture-события
-  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
-    document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
-  });
-
-  // Android/desktop: блокируем ctrl+wheel zoom (полезно на десктопе)
-  document.addEventListener('wheel', (e) => {
-    if (e.ctrlKey) e.preventDefault();
-  }, { passive: false });
-
-  // Двойной тап — на всякий случай, помимо touch-action
-  let lastTouchEnd = 0;
-  document.addEventListener('touchend', (e) => {
-    const now = Date.now();
-    if (now - lastTouchEnd <= 300) e.preventDefault();
-    lastTouchEnd = now;
-  }, { passive: false });
 }
 
 init();
