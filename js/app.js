@@ -116,10 +116,19 @@ function bindSettings() {
 
 /* ---------- Обновления SW ---------- */
 
+/* ---------- Обновления SW ---------- */
+
 let swRegistration = null;
+let updateDismissed = false;   // пользователь скрыл баннер — не показываем снова
+let reloading = false;
+
+function isSessionActive() {
+  return timer.state === 'running' || timer.state === 'paused';
+}
 
 function offerUpdate() {
-  if (timer.state === 'running' || timer.state === 'paused') {
+  if (updateDismissed || reloading) return;
+  if (isSessionActive()) {
     updatePending = true;
     return;
   }
@@ -128,20 +137,47 @@ function offerUpdate() {
 }
 
 function applyUpdate() {
-  if (!swRegistration || !swRegistration.waiting) return;
-  swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  if (!swRegistration) return;
+  const waiting = swRegistration.waiting;
+  const installing = swRegistration.installing;
+  const target = waiting || installing;
+
+  if (!target) {
+    // нечего применять — возможно, SW ещё не скачался. Форсим проверку.
+    swRegistration.update().catch(() => {});
+    return;
+  }
+
+  // если SW ещё installing — дождёмся installed и пошлём SKIP_WAITING
+  if (target.state === 'installing') {
+    target.addEventListener('statechange', () => {
+      if (target.state === 'installed') {
+        target.postMessage({ type: 'SKIP_WAITING' });
+      }
+    });
+    return;
+  }
+
+  // waiting — шлём сразу
+  target.postMessage({ type: 'SKIP_WAITING' });
 }
 
 function setupServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
+  // ← подписываемся ДО register(), чтобы не пропустить controllerchange
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     swRegistration = reg;
 
-    // если уже есть ожидающий SW
     if (reg.waiting) offerUpdate();
 
-    reg.addEventListener('updatefound', () => {
+    const onUpdateFound = () => {
       const newSW = reg.installing;
       if (!newSW) return;
       newSW.addEventListener('statechange', () => {
@@ -149,24 +185,18 @@ function setupServiceWorker() {
           offerUpdate();
         }
       });
-    });
+    };
+    reg.addEventListener('updatefound', onUpdateFound);
 
-    // периодическая проверка пока вкладка активна
     setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) reg.update().catch(() => {});
     });
   }).catch((e) => console.warn('SW register failed', e));
 
-  let refreshed = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (refreshed) return;
-    refreshed = true;
-    window.location.reload();
-  });
-
   els.updateBtn.addEventListener('click', applyUpdate);
   els.updateDismiss.addEventListener('click', () => {
+    updateDismissed = true;
     els.updateBanner.hidden = true;
   });
 
@@ -176,12 +206,16 @@ function setupServiceWorker() {
       await swRegistration.update();
       if (!swRegistration.waiting && !swRegistration.installing) {
         alert(t.upToDate);
+      } else {
+        updateDismissed = false;  // ручная проверка — сбрасываем «скрыто»
+        offerUpdate();
       }
     } catch {
       alert('Не удалось проверить обновления');
     }
   });
 }
+
 
 /* ---------- Инициализация ---------- */
 
