@@ -18,10 +18,6 @@ const els = {
   sessionLabel: document.getElementById('session-label'),
   pauseBtn: document.getElementById('pause-btn'),
   stopBtn: document.getElementById('stop-btn'),
-  updateBanner: document.getElementById('update-banner'),
-  updateBtn: document.getElementById('update-btn'),
-  updateDismiss: document.getElementById('update-dismiss'),
-  checkUpdateBtn: document.getElementById('check-update-btn'),
   appVersion: document.getElementById('app-version'),
   iosNote: document.getElementById('ios-note'),
 };
@@ -36,7 +32,7 @@ function applyTheme(mode) {
 
 /* ---------- Таймер ---------- */
 
-let updatePending = false;
+
 
 const timer = new MeditationTimer({
   onTick: ({ remaining }) => {
@@ -45,7 +41,6 @@ const timer = new MeditationTimer({
   onFinish: () => {
     document.body.classList.remove('session-active');
     showScreen('timer');
-    if (updatePending) offerUpdate();
   },
   onStateChange: (state) => {
     if (state === 'running' || state === 'paused') {
@@ -114,128 +109,6 @@ function bindSettings() {
   });
 }
 
-/* ---------- Обновления SW ---------- */
-
-let swRegistration = null;
-let updateDismissed = false;
-let reloading = false;
-
-function isSessionActive() {
-  return timer.state === 'running' || timer.state === 'paused';
-}
-
-function offerUpdate() {
-  if (updateDismissed || reloading) return;
-  if (isSessionActive()) {
-    updatePending = true;
-    return;
-  }
-  updatePending = false;
-  els.updateBanner.hidden = false;
-}
-
-function applyUpdate() {
-  if (!swRegistration) return;
-
-  // скрываем баннер немедленно, чтобы не висел
-  els.updateBanner.hidden = true;
-  updateDismissed = true;
-
-  // страховка: если controllerchange не придёт — перезагрузимся сами
-  const fallback = setTimeout(() => {
-    if (!reloading) {
-      reloading = true;
-      window.location.reload();
-    }
-  }, 3000);
-
-  const doReload = () => {
-    clearTimeout(fallback);
-    if (!reloading) {
-      reloading = true;
-      window.location.reload();
-    }
-  };
-
-  navigator.serviceWorker.addEventListener('controllerchange', doReload, { once: true });
-
-  const waiting = swRegistration.waiting;
-  const installing = swRegistration.installing;
-  const target = waiting || installing;
-
-  if (!target) {
-    swRegistration.update().catch(() => {});
-    return;
-  }
-
-  if (target.state === 'installing') {
-    target.addEventListener('statechange', () => {
-      if (target.state === 'installed') {
-        target.postMessage({ type: 'SKIP_WAITING' });
-      }
-    });
-    return;
-  }
-
-  target.postMessage({ type: 'SKIP_WAITING' });
-}
-
-function setupServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-
-  // подписываемся ДО register(), чтобы не пропустить controllerchange
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
-    reloading = true;
-    window.location.reload();
-  });
-
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    swRegistration = reg;
-
-    // показываем баннер ТОЛЬКО если есть ожидающий SW,
-    // отличный от текущего контроллера
-    if (reg.waiting && reg.waiting !== navigator.serviceWorker.controller) {
-      offerUpdate();
-    }
-
-    reg.addEventListener('updatefound', () => {
-      const newSW = reg.installing;
-      if (!newSW) return;
-      newSW.addEventListener('statechange', () => {
-        if (newSW.state === 'installed' && navigator.serviceWorker.controller) {
-          offerUpdate();
-        }
-      });
-    });
-
-    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) reg.update().catch(() => {});
-    });
-  }).catch((e) => console.warn('SW register failed', e));
-
-  els.updateBtn.addEventListener('click', applyUpdate);
-  els.updateDismiss.addEventListener('click', () => {
-    updateDismissed = true;
-    els.updateBanner.hidden = true;
-  });
-
-  els.checkUpdateBtn.addEventListener('click', async () => {
-    if (!swRegistration) return;
-    try {
-      await swRegistration.update();
-      if (!swRegistration.waiting && !swRegistration.installing) {
-        alert(t.upToDate);
-      } else {
-        updateDismissed = false;
-        offerUpdate();
-      }
-    } catch {
-      alert('Не удалось проверить обновления');
-    }
-  });
-}
 
 /* ---------- Отключение зума ---------- */
 
@@ -314,7 +187,23 @@ async function init() {
   if (isIOS && !isStandalone) els.iosNote.hidden = false;
 
   disableZoomGestures();
-  setupServiceWorker();
+  function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  }).catch((e) => console.warn('SW register failed', e));
+}
   showScreen('timer');
 }
 
