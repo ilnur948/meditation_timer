@@ -282,4 +282,24 @@ function PRESETS_INCLUDES(n) {
   return [3, 5, 10, 15, 20, 30].includes(n);
 }
 
+function disableZoomGestures() {
+  // iOS Safari: блокируем pinch-zoom через gesture-события
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
+    document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  });
+
+  // Android/desktop: блокируем ctrl+wheel zoom (полезно на десктопе)
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  }, { passive: false });
+
+  // Двойной тап — на всякий случай, помимо touch-action
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd <= 300) e.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+}
+
 init();
