@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.0.4'; // ← менять при каждом релизе
+const CACHE_VERSION = 'v1.0.5'; // ← менять при каждом релизе
 const CACHE_NAME = `meditation-${CACHE_VERSION}`;
 
 const PRECACHE = [
