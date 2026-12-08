@@ -79,9 +79,12 @@ button {
 /* ---------- Общий каркас ---------- */
 .app {
   max-width: 560px;
+  min-height: calc(100vh - var(--tabbar-h));
+  min-height: calc(100dvh - var(--tabbar-h));
   margin: 0 auto;
   padding: 24px 20px;
-  min-height: calc(100vh - var(--tabbar-h));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  min-height: calc(100dvh - var(--tabbar-h));
   display: flex;
   flex-direction: column;
 }
@@ -193,7 +196,9 @@ button {
 
 #start-btn {
   margin-top: auto;
+  margin-bottom: env(safe-area-inset-bottom);
   width: 100%;
+  flex-shrink: 0;
 }
 
 /* ---------- Активная сессия ---------- */
