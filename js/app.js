@@ -5,7 +5,7 @@ import {
   showScreen, renderPresets, fmtClock, onClearHistory,
 } from './ui.js';
 
-const VERSION = 'v1.0.2'; // ← синхронизировать с CACHE_VERSION в sw.js
+const VERSION = 'v1.0.3'; // ← синхронизировать с CACHE_VERSION в sw.js
 
 let settings = null;
 let selectedMinutes = 10;
