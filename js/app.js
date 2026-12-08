@@ -1,0 +1,251 @@
+import { t } from './i18n.js';
+import { MeditationTimer } from './timer.js';
+import { getSettings, setSetting } from './storage.js';
+import {
+  showScreen, renderPresets, fmtClock, onClearHistory,
+} from './ui.js';
+
+const VERSION = 'v1'; // ← синхронизировать с CACHE_VERSION в sw.js
+
+let settings = null;
+let selectedMinutes = 10;
+
+const els = {
+  presets: document.getElementById('presets'),
+  customMin: document.getElementById('custom-min'),
+  startBtn: document.getElementById('start-btn'),
+  clock: document.getElementById('session-clock'),
+  sessionLabel: document.getElementById('session-label'),
+  pauseBtn: document.getElementById('pause-btn'),
+  stopBtn: document.getElementById('stop-btn'),
+  updateBanner: document.getElementById('update-banner'),
+  updateBtn: document.getElementById('update-btn'),
+  updateDismiss: document.getElementById('update-dismiss'),
+  checkUpdateBtn: document.getElementById('check-update-btn'),
+  appVersion: document.getElementById('app-version'),
+  iosNote: document.getElementById('ios-note'),
+};
+
+/* ---------- Тема ---------- */
+
+function applyTheme(mode) {
+  const html = document.documentElement;
+  if (mode === 'system') html.removeAttribute('data-theme');
+  else html.setAttribute('data-theme', mode);
+}
+
+/* ---------- Таймер ---------- */
+
+let updatePending = false;
+
+const timer = new MeditationTimer({
+  onTick: ({ remaining }) => {
+    els.clock.textContent = fmtClock(remaining);
+  },
+  onFinish: () => {
+    document.body.classList.remove('session-active');
+    showScreen('timer');
+    if (updatePending) offerUpdate();
+  },
+  onStateChange: (state) => {
+    if (state === 'running' || state === 'paused') {
+      document.body.classList.add('session-active');
+      showScreen('session');
+      els.sessionLabel.textContent = state === 'paused' ? t.sessionLabelPaused : t.sessionLabel;
+      els.pauseBtn.textContent = state === 'paused' ? t.resume : t.pause;
+    }
+  },
+});
+
+/* ---------- Запуск сессии ---------- */
+
+function startSession() {
+  const custom = Number(els.customMin.value);
+  const minutes = custom > 0 ? custom : selectedMinutes;
+  if (!minutes || minutes < 1) return;
+
+  setSetting('lastDuration', minutes).catch(() => {});
+  els.clock.textContent = fmtClock(minutes * 60_000);
+  timer.setSettings(settings);
+  timer.start(minutes);
+}
+
+function pauseOrResume() {
+  if (timer.state === 'running') timer.pause();
+  else if (timer.state === 'paused') timer.resume();
+}
+
+function stopSession() {
+  timer.stop(true);
+}
+
+/* ---------- Настройки ---------- */
+
+function bindSettings() {
+  const sSound = document.getElementById('set-sound');
+  const sVib = document.getElementById('set-vibration');
+  const sInt = document.getElementById('set-interval');
+  const sTheme = document.getElementById('set-theme');
+
+  sSound.checked = settings.sound;
+  sVib.checked = settings.vibration;
+  sInt.value = String(settings.interval);
+  sTheme.value = settings.theme;
+
+  sSound.addEventListener('change', () => {
+    settings.sound = sSound.checked;
+    setSetting('sound', settings.sound);
+    timer.setSettings(settings);
+  });
+  sVib.addEventListener('change', () => {
+    settings.vibration = sVib.checked;
+    setSetting('vibration', settings.vibration);
+    timer.setSettings(settings);
+  });
+  sInt.addEventListener('change', () => {
+    settings.interval = Number(sInt.value);
+    setSetting('interval', settings.interval);
+    timer.setSettings(settings);
+  });
+  sTheme.addEventListener('change', () => {
+    settings.theme = sTheme.value;
+    setSetting('theme', settings.theme);
+    applyTheme(settings.theme);
+  });
+}
+
+/* ---------- Обновления SW ---------- */
+
+let swRegistration = null;
+
+function offerUpdate() {
+  if (timer.state === 'running' || timer.state === 'paused') {
+    updatePending = true;
+    return;
+  }
+  updatePending = false;
+  els.updateBanner.hidden = false;
+}
+
+function applyUpdate() {
+  if (!swRegistration || !swRegistration.waiting) return;
+  swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+}
+
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    swRegistration = reg;
+
+    // если уже есть ожидающий SW
+    if (reg.waiting) offerUpdate();
+
+    reg.addEventListener('updatefound', () => {
+      const newSW = reg.installing;
+      if (!newSW) return;
+      newSW.addEventListener('statechange', () => {
+        if (newSW.state === 'installed' && navigator.serviceWorker.controller) {
+          offerUpdate();
+        }
+      });
+    });
+
+    // периодическая проверка пока вкладка активна
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  }).catch((e) => console.warn('SW register failed', e));
+
+  let refreshed = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshed) return;
+    refreshed = true;
+    window.location.reload();
+  });
+
+  els.updateBtn.addEventListener('click', applyUpdate);
+  els.updateDismiss.addEventListener('click', () => {
+    els.updateBanner.hidden = true;
+  });
+
+  els.checkUpdateBtn.addEventListener('click', async () => {
+    if (!swRegistration) return;
+    try {
+      await swRegistration.update();
+      if (!swRegistration.waiting && !swRegistration.installing) {
+        alert(t.upToDate);
+      }
+    } catch {
+      alert('Не удалось проверить обновления');
+    }
+  });
+}
+
+/* ---------- Инициализация ---------- */
+
+async function init() {
+  els.appVersion.textContent = `Версия ${VERSION}`;
+
+  try {
+    settings = await getSettings();
+  } catch {
+    settings = { sound: true, vibration: true, interval: 0, theme: 'system', lastDuration: 10 };
+  }
+
+  applyTheme(settings.theme);
+  selectedMinutes = settings.lastDuration || 10;
+
+  renderPresets(els.presets, selectedMinutes, (min) => {
+    selectedMinutes = min;
+    els.customMin.value = '';
+  });
+
+  // восстановить подсветку пресета
+  if (!PRESETS_INCLUDES(selectedMinutes)) {
+    els.customMin.value = selectedMinutes;
+  }
+
+  els.customMin.addEventListener('input', () => {
+    if (els.customMin.value) {
+      els.presets.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
+    }
+  });
+
+  bindSettings();
+  timer.setSettings(settings);
+
+  els.startBtn.addEventListener('click', startSession);
+  els.pauseBtn.addEventListener('click', pauseOrResume);
+  els.stopBtn.addEventListener('click', stopSession);
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => showScreen(tab.dataset.nav));
+  });
+
+  document.getElementById('clear-history-btn').addEventListener('click', onClearHistory);
+
+  // beforeunload при активной сессии
+  window.addEventListener('beforeunload', (e) => {
+    if (timer.state === 'running' || timer.state === 'paused') {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  // iOS-заметка
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone;
+  if (isIOS && !isStandalone) els.iosNote.hidden = false;
+
+  setupServiceWorker();
+  showScreen('timer');
+}
+
+function PRESETS_INCLUDES(n) {
+  return [3, 5, 10, 15, 20, 30].includes(n);
+}
+
+init();
