@@ -1,11 +1,11 @@
-const CACHE_VERSION = 'v1.0.5'; // ← менять при каждом релизе
+const CACHE_VERSION = 'v1.1.0'; // ← синхронизировать с version.js
 const CACHE_NAME = `meditation-${CACHE_VERSION}`;
 
 const PRECACHE = [
-  './',
   './index.html',
   './manifest.webmanifest',
   './css/styles.css',
+  './js/version.js',
   './js/app.js',
   './js/i18n.js',
   './js/storage.js',
@@ -30,7 +30,7 @@ self.addEventListener('install', (event) => {
       );
     })
   );
-  // не вызываем skipWaiting автоматически
+  // не вызываем skipWaiting автоматически — ждём кнопки «Обновить»
 });
 
 self.addEventListener('activate', (event) => {
@@ -49,6 +49,37 @@ self.addEventListener('message', (event) => {
   }
 });
 
+/* Навигация: cache-first с фолбэком на сеть и таймаутом.
+   Это чинит белый экран при «белых списках», когда сеть есть,
+   но запросы блокируются и fetch может висеть. */
+function navigateWithCacheFallback(req) {
+  return caches.match('./index.html').then((cached) => {
+    if (cached) return cached;
+
+    // сети даём максимум 3 секунды
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        caches.match('./index.html').then((r) => resolve(r || caches.match('./')));
+      }, 3000);
+
+      fetch(req).then((res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(res);
+      }).catch(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        caches.match('./index.html').then((r) => resolve(r || caches.match('./')));
+      });
+    });
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -56,13 +87,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // навигация → network-first, кэш только как фолбэк
   if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req).catch(() =>
-        caches.match('./index.html').then((r) => r || caches.match('./'))
-      )
-    );
+    event.respondWith(navigateWithCacheFallback(req));
     return;
   }
 
@@ -76,7 +102,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((c) => c.put(req, copy));
         }
         return res;
-      });
+      }).catch(() => cached);
     })
   );
 });
