@@ -62,9 +62,9 @@ export async function clearSessions() {
 const DEFAULT_SETTINGS = {
   sound: true,
   vibration: true,
-  interval: 0,        // минуты, 0 = выкл
-  theme: 'system',    // system | dark | light
-  lastDuration: 10,   // минуты, для восстановления выбора
+  interval: 0,
+  theme: 'system',
+  lastDuration: 10,
 };
 
 export async function getSettings() {
