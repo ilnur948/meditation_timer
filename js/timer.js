@@ -1,9 +1,6 @@
 import { playStart, playInterval, playFinish, vibrate, primeAudio } from './audio.js';
 import { addSession } from './storage.js';
 
-/**
- * Логика сессии. Время считается по timestamp, setInterval — только для UI.
- */
 export class MeditationTimer {
   constructor({ onTick, onFinish, onStateChange } = {}) {
     this.onTick = onTick || (() => {});
@@ -14,18 +11,20 @@ export class MeditationTimer {
     this.startedAt = 0;
     this.pausedAt = 0;
     this.pausedTotal = 0;
-    this.state = 'idle'; // idle | running | paused | finished
+    this.state = 'idle';
     this.intervalMs = 0;
     this.lastIntervalFired = 0;
     this.tickHandle = null;
     this.settings = { sound: true, vibration: true, interval: 0 };
     this.wakeLock = null;
+    this._stopping = false;
   }
 
   setSettings(s) { this.settings = { ...this.settings, ...s }; }
 
   start(minutes) {
     primeAudio();
+    this._stopping = false;
     this.plannedMs = Math.round(minutes * 60_000);
     this.startedAt = Date.now();
     this.pausedAt = 0;
@@ -48,6 +47,7 @@ export class MeditationTimer {
     this.pausedAt = Date.now();
     this.state = 'paused';
     this._stopTick();
+    this._releaseWakeLock();
     this.onStateChange(this.state);
   }
 
@@ -56,13 +56,16 @@ export class MeditationTimer {
     this.pausedTotal += Date.now() - this.pausedAt;
     this.pausedAt = 0;
     this.state = 'running';
+    this._requestWakeLock();
     this._startTick();
     this.onStateChange(this.state);
     this._tick();
   }
 
   async stop(manual = true) {
+    if (this._stopping) return;
     if (this.state !== 'running' && this.state !== 'paused') return;
+    this._stopping = true;
 
     const { elapsed, completed } = this._computeElapsed();
     const wasCompleted = completed && !manual;
@@ -76,7 +79,6 @@ export class MeditationTimer {
       if (this.settings.vibration) vibrate([200, 100, 200]);
     }
 
-    // сохраняем, только если реально что-то прошло
     if (elapsed >= 1000) {
       try {
         await addSession({
@@ -92,6 +94,7 @@ export class MeditationTimer {
 
     this.onStateChange(this.state);
     this.onFinish({ elapsed, completed: wasCompleted });
+    this._stopping = false;
   }
 
   /* ---------- internal ---------- */
@@ -129,11 +132,10 @@ export class MeditationTimer {
     const { elapsed, remaining, completed } = this._computeElapsed();
 
     if (completed) {
-      this.stop(false);
+      this.stop(false).catch(() => {});
       return;
     }
 
-    // интервальный сигнал
     if (this.intervalMs > 0) {
       const intervalsPassed = Math.floor(elapsed / this.intervalMs);
       if (intervalsPassed > this.lastIntervalFired) {
