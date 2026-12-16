@@ -1,14 +1,14 @@
 import { t } from './i18n.js';
+import { VERSION } from './version.js';
 import { MeditationTimer } from './timer.js';
 import { getSettings, setSetting } from './storage.js';
 import {
   showScreen, renderPresets, fmtClock, onClearHistory, PRESETS,
 } from './ui.js';
 
-const VERSION = 'v1.0.5'; // ← синхронизировать с CACHE_VERSION в sw.js
-
 let settings = null;
 let selectedMinutes = 10;
+let swRegistration = null;
 
 const els = {
   presets: document.getElementById('presets'),
@@ -20,6 +20,10 @@ const els = {
   stopBtn: document.getElementById('stop-btn'),
   appVersion: document.getElementById('app-version'),
   iosNote: document.getElementById('ios-note'),
+  updateBanner: document.getElementById('update-banner'),
+  updateText: document.getElementById('update-text'),
+  updateBtn: document.getElementById('update-btn'),
+  checkUpdateBtn: document.getElementById('check-update-btn'),
 };
 
 /* ---------- Тема ---------- */
@@ -31,8 +35,6 @@ function applyTheme(mode) {
 }
 
 /* ---------- Таймер ---------- */
-
-
 
 const timer = new MeditationTimer({
   onTick: ({ remaining }) => {
@@ -48,9 +50,15 @@ const timer = new MeditationTimer({
       showScreen('session');
       els.sessionLabel.textContent = state === 'paused' ? t.sessionLabelPaused : t.sessionLabel;
       els.pauseBtn.textContent = state === 'paused' ? t.resume : t.pause;
+    } else {
+      document.body.classList.remove('session-active');
     }
   },
 });
+
+function isSessionActive() {
+  return timer.state === 'running' || timer.state === 'paused';
+}
 
 /* ---------- Запуск сессии ---------- */
 
@@ -109,27 +117,100 @@ function bindSettings() {
   });
 }
 
-
 /* ---------- Отключение зума ---------- */
 
 function disableZoomGestures() {
-  // iOS Safari: блокируем pinch-zoom через gesture-события
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
     document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
   });
 
-  // Android/desktop: блокируем ctrl+wheel zoom
   document.addEventListener('wheel', (e) => {
     if (e.ctrlKey) e.preventDefault();
   }, { passive: false });
 
-  // Двойной тап — на всякий случай, помимо touch-action
   let lastTouchEnd = 0;
   document.addEventListener('touchend', (e) => {
     const now = Date.now();
     if (now - lastTouchEnd <= 300) e.preventDefault();
     lastTouchEnd = now;
   }, { passive: false });
+}
+
+/* ---------- Service Worker и обновления ---------- */
+
+function showUpdateBanner() {
+  els.updateBanner.hidden = false;
+}
+
+function hideUpdateBanner() {
+  els.updateBanner.hidden = true;
+}
+
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    swRegistration = reg;
+
+    // Если уже ждёт новый SW — показать баннер
+    if (reg.waiting) showUpdateBanner();
+
+    reg.addEventListener('updatefound', () => {
+      const newWorker = reg.installing;
+      if (!newWorker) return;
+      newWorker.addEventListener('statechange', () => {
+        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          showUpdateBanner();
+        }
+      });
+    });
+  }).catch((e) => console.warn('SW register failed', e));
+
+  els.updateBtn.addEventListener('click', () => {
+    const waiting = swRegistration && swRegistration.waiting;
+    if (waiting) {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+    hideUpdateBanner();
+  });
+}
+
+async function checkForUpdates() {
+  if (!swRegistration) {
+    els.checkUpdateBtn.textContent = t.updateFailed;
+    setTimeout(() => { els.checkUpdateBtn.textContent = t.checkUpdate; }, 2000);
+    return;
+  }
+
+  els.checkUpdateBtn.disabled = true;
+  els.checkUpdateBtn.textContent = t.checkingUpdate;
+
+  try {
+    await swRegistration.update();
+    // даём время на updatefound
+    await new Promise((r) => setTimeout(r, 600));
+
+    if (swRegistration.waiting) {
+      showUpdateBanner();
+      els.checkUpdateBtn.textContent = t.updateAvailable;
+    } else {
+      els.checkUpdateBtn.textContent = t.upToDate;
+    }
+  } catch {
+    els.checkUpdateBtn.textContent = t.updateFailed;
+  }
+
+  setTimeout(() => {
+    els.checkUpdateBtn.disabled = false;
+    els.checkUpdateBtn.textContent = t.checkUpdate;
+  }, 2500);
 }
 
 /* ---------- Инициализация ---------- */
@@ -158,6 +239,11 @@ async function init() {
   els.customMin.addEventListener('input', () => {
     if (els.customMin.value) {
       els.presets.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
+    } else {
+      // вернуть подсветку пресета, если поле очистили
+      els.presets.querySelectorAll('.preset-btn').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.min) === selectedMinutes);
+      });
     }
   });
 
@@ -167,6 +253,7 @@ async function init() {
   els.startBtn.addEventListener('click', startSession);
   els.pauseBtn.addEventListener('click', pauseOrResume);
   els.stopBtn.addEventListener('click', stopSession);
+  els.checkUpdateBtn.addEventListener('click', checkForUpdates);
 
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => showScreen(tab.dataset.nav));
@@ -187,23 +274,7 @@ async function init() {
   if (isIOS && !isStandalone) els.iosNote.hidden = false;
 
   disableZoomGestures();
-  function setupServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-
-  let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
-    reloading = true;
-    window.location.reload();
-  });
-
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) reg.update().catch(() => {});
-    });
-  }).catch((e) => console.warn('SW register failed', e));
-}
+  setupServiceWorker();
   showScreen('timer');
 }
 
