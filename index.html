@@ -14,6 +14,11 @@
 </head>
 <body>
 
+  <!-- Баннер обновления -->
+  <div id="update-banner" class="update-banner" hidden role="status">
+    <span id="update-text">Доступно обновление</span>
+    <button id="update-btn" class="btn btn-small btn-primary">Обновить</button>
+  </div>
 
   <main id="app" class="app">
 
@@ -89,6 +94,10 @@
           <option value="dark">Тёмная</option>
           <option value="light">Светлая</option>
         </select>
+      </div>
+
+      <div class="setting-row setting-row-actions">
+        <button id="check-update-btn" class="btn btn-small">Проверить обновления</button>
       </div>
 
       <p class="settings-note" id="ios-note" hidden>
