@@ -11,13 +11,6 @@ function startOfDay(d) {
   return x;
 }
 
-/**
- * Возвращает:
- *  totalMinutes   — суммарно минут (completed + interrupted)
- *  totalSessions  — количество сессий
- *  streak         — дней подряд (включая сегодня или вчера)
- *  perDay         — Map<'YYYY-MM-DD', minutes>
- */
 export async function computeStats() {
   const sessions = await getAllSessions();
   const perDay = new Map();
@@ -43,7 +36,6 @@ function computeStreak(perDay) {
   const todayKey = dayKey(today);
   const yesterdayKey = dayKey(new Date(today.getTime() - 86400000));
 
-  // streak считается, если есть сегодня или вчера
   let cursor;
   if (perDay.has(todayKey)) cursor = today;
   else if (perDay.has(yesterdayKey)) cursor = new Date(today.getTime() - 86400000);
@@ -62,15 +54,9 @@ function computeStreak(perDay) {
   return streak;
 }
 
-/**
- * Матрица для хитмапа: 12 недель × 7 дней, последний элемент — сегодня.
- * Возвращает массив ячеек { date, key, minutes, level } (level 0..3).
- * Порядок: по столбцам (недели), внутри столбца — дни (пн..вс).
- */
 export function buildHeatmap(perDay, weeks = 12) {
   const today = startOfDay(new Date());
-  // сдвигаем к воскресенью текущей недели (пн=0 ... вс=6)
-  const dow = (today.getDay() + 6) % 7; // 0=пн
+  const dow = (today.getDay() + 6) % 7;
   const endOfWeek = new Date(today.getTime() + (6 - dow) * 86400000);
   const start = new Date(endOfWeek.getTime() - (weeks * 7 - 1) * 86400000);
 
